@@ -1,0 +1,95 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NDR ops console</title>
+<style>
+  body { margin: 0; padding: 16px; font: 14px system-ui, sans-serif; color: #1c2330; background: #f6f7f9; }
+  h1 { font-size: 20px; margin: 0 0 12px; }
+  .bar, #metrics { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 12px; }
+  .card { background: #fff; border: 1px solid #dde1e7; border-radius: 8px; padding: 10px 14px; }
+  .card b { display: block; font-size: 20px; }
+  main { display: grid; grid-template-columns: repeat(auto-fit, minmax(320px, 1fr)); gap: 12px; }
+  .scroll { overflow: auto; max-height: 70vh; }
+  table { width: 100%; border-collapse: collapse; }
+  td, th { text-align: left; padding: 6px; border-bottom: 1px solid #eee; }
+  tbody tr { cursor: pointer; }
+  .flag { color: #b42318; font-weight: 600; }
+  input, select, button { font: inherit; padding: 6px 10px; }
+</style>
+<h1>NDR ops console</h1>
+<div class="bar">
+  <input id="token" type="password" placeholder="Ops token">
+  <select id="status"><option value="">All statuses</option><option>awaiting_customer</option><option>awaiting_confirmation</option><option>write_pending</option><option>resolved</option><option>opted_out</option></select>
+  <select id="reason"><option value="">All reasons</option><option>unreachable</option><option>address</option><option>not_ordered</option><option>refused</option><option>other</option></select>
+  <select id="language"><option value="">All languages</option><option>en</option><option>hinglish</option><option>hi</option><option>ta</option></select>
+  <input id="awb" placeholder="AWB"><button id="start">Start conversation</button>
+</div>
+<div id="metrics"></div>
+<main>
+  <section class="card scroll"><table><thead><tr><th>AWB</th><th>Reason</th><th>Status</th><th>Outcome</th></tr></thead><tbody id="rows"></tbody></table></section>
+  <section class="card scroll">
+    <div id="detail">Select a shipment.</div>
+    <div class="bar"><button id="takeover">Take over</button><button id="release">Return to bot</button></div>
+    <div class="bar"><input id="reply" placeholder="Message as human"><button id="send">Send</button></div>
+  </section>
+</main>
+<script>
+  const $ = (id) => document.getElementById(id);
+  let selected = null;
+  $('token').value = sessionStorage.getItem('ops') || '';
+
+  async function api(path, body) {
+    const res = await fetch('/api/ops/' + path, {
+      method: body ? 'POST' : 'GET',
+      headers: { 'x-ops-token': $('token').value },
+      body: body && JSON.stringify(body),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    return data;
+  }
+  // textContent everywhere: customer messages are never treated as HTML.
+  const el = (tag, text, cls) => Object.assign(document.createElement(tag), { textContent: text ?? '', className: cls || '' });
+
+  async function refresh() {
+    if (!$('token').value) return;
+    sessionStorage.setItem('ops', $('token').value);
+    const q = new URLSearchParams();
+    for (const f of ['status', 'reason', 'language']) if ($(f).value) q.set(f, $(f).value);
+    const { conversations, metrics } = await api('conversations?' + q);
+    const labels = { contacted: 'Contacted', resolved: 'Resolved', rescued: 'Rescued', rescuedPct: 'Rescued %', avgMinutesToResolve: 'Minutes to resolve', costPerRescueRupees: '₹ per rescue' };
+    $('metrics').replaceChildren(...Object.entries(labels).map(([k, label]) => {
+      const d = el('div', label, 'card');
+      d.append(el('b', metrics[k] ?? '–'));
+      return d;
+    }));
+    $('rows').replaceChildren(...conversations.map((c) => {
+      const tr = document.createElement('tr');
+      tr.append(el('td', c.awb + (c.needsHuman ? ' ⚑' : ''), c.needsHuman ? 'flag' : ''), el('td', c.reason), el('td', c.mode === 'human' ? 'human' : c.status), el('td', c.outcome));
+      tr.onclick = () => { selected = c.id; show(); };
+      return tr;
+    }));
+    if (selected) await show();
+  }
+
+  async function show() {
+    const c = await api('conversations/' + selected);
+    const link = Object.assign(el('a', 'Open customer chat'), { href: '/chat?c=' + c.id, target: '_blank' });
+    $('detail').replaceChildren(
+      el('h3', c.awb), link,
+      el('h4', 'Conversation'), ...c.messages.map((m) => el('p', m.from + ': ' + m.text)),
+      el('h4', 'Timeline'), ...c.timeline.map((e) => el('div', new Date(e.at).toLocaleString('en-IN') + '  ' + e.type + ' ' + (e.action || e.outcome || e.why || e.reason || ''))),
+    );
+  }
+
+  const act = (fn) => async () => { try { await fn(); await refresh(); } catch (e) { alert(e.message); } };
+  $('start').onclick = act(async () => { selected = (await api('start', { awb: $('awb').value.trim() })).id; });
+  $('takeover').onclick = act(() => api(`conversations/${selected}/takeover`, {}));
+  $('release').onclick = act(() => api(`conversations/${selected}/release`, {}));
+  $('send').onclick = act(async () => { await api(`conversations/${selected}/message`, { text: $('reply').value }); $('reply').value = ''; });
+  for (const id of ['token', 'status', 'reason', 'language']) $(id).onchange = act(async () => {});
+  setInterval(() => refresh().catch(() => {}), 5000);
+  refresh().catch(() => {});
+</script>
+</html>

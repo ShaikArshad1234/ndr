@@ -1,0 +1,4 @@
+{
+  "default": { "languages": ["en", "hinglish", "hi", "ta"], "allowed": ["reattempt", "address", "payment-mode", "rto"], "greeting": "" },
+  "example-brand": { "languages": ["en", "hinglish"], "allowed": ["reattempt", "address"], "greeting": "Thank you for shopping with Example Brand." }
+}
